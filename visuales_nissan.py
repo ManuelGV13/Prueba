@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
+from matplotlib.widgets import Button, CheckButtons, RadioButtons
 
 
 CARPETA = os.path.dirname(os.path.abspath(__file__))
@@ -15,11 +16,15 @@ HOJA_OMC = 0
 HOJA_INEGI = 0
 
 # Parametros del visual 1
+# MODO_INTERACTIVO = True abre una ventana con casillas para elegir FY y meses en vivo.
+# Con False usa FY_ACTUAL y MESES_SELECCIONADOS tal cual.
+MODO_INTERACTIVO = True
 FY_ACTUAL = 26
 MESES_SELECCIONADOS = ["Apr", "May", "Jun", "Jul", "Aug", "Sep"]
 IGUALAR_MESES_DISPONIBLES = True
 MARCA_FOCO = "NISSAN"
-MARCAS_V1 = ["NISSAN", "CHEVROLET", "VW", "TOYOTA", "KIA", "MAZDA", "MG MOTOR"]
+MARCAS_V1 = ["NISSAN", "CHEVROLET", "VW", "TOYOTA", "KIA", "MAZDA", "MG MOTOR", "GEELY", "BYD", "HYUNDAI"]
+ESCALA_V1 = 0.75
 
 # Parametros del visual 2
 TIPO_ANIO_V2 = "CY"
@@ -60,6 +65,10 @@ ALIAS_MARCAS = {
     "MERCEDES BENZ": "MERCEDES-BENZ",
     "MERCEDES": "MERCEDES-BENZ",
     "RAM TRUCKS": "RAM",
+}
+
+ALIAS_INEGI = {
+    "GENERAL MOTORS": "CHEVROLET",
 }
 
 MEDIOS_ORDEN = ["DIGITAL", "PRESS", "RADIO", "MAGAZINE", "OPEN TV", "PAID TV", "REGIONAL TV", "OOH"]
@@ -220,7 +229,7 @@ def cargar_inegi():
     df = pd.read_excel(ARCHIVO_INEGI, sheet_name=HOJA_INEGI)
     df.columns = [str(c).strip() for c in df.columns]
     out = pd.DataFrame({
-        "MARCA": df[COL_INEGI_MARCA].map(normalizar_marca),
+        "MARCA": df[COL_INEGI_MARCA].map(normalizar_marca).replace(ALIAS_INEGI),
         "VENTAS": pd.to_numeric(df[COL_INEGI_VENTAS], errors="coerce").fillna(0),
         "MES": df[COL_INEGI_MES].map(mes_a_numero),
         "ANIO": pd.to_numeric(df[COL_INEGI_ANIO], errors="coerce"),
@@ -235,18 +244,18 @@ def filtrar_periodo(df, pares):
     return df[[(a, m) in claves for a, m in zip(df["ANIO"], df["MES"])]]
 
 
-def calcular_visual1(omc, inegi):
-    meses = [m for m in MESES_FY if m in MESES_SELECCIONADOS]
-    pares_act = fy_a_meses(FY_ACTUAL, meses)
+def calcular_visual1(omc, inegi, fy, meses_sel):
+    meses = [m for m in MESES_FY if m in meses_sel]
+    pares_act = fy_a_meses(fy, meses)
     if IGUALAR_MESES_DISPONIBLES:
         disponibles_inegi = set(zip(inegi["ANIO"], inegi["MES"]))
         disponibles_omc = set(zip(omc["ANIO"], omc["MES"]))
         meses_ok = [m for m, p in zip(meses, pares_act) if p in disponibles_inegi or p in disponibles_omc]
         if meses_ok and len(meses_ok) < len(meses):
-            print(f"Aviso: sin datos para {[m for m in meses if m not in meses_ok]} de FY{FY_ACTUAL}; se comparan solo {meses_ok}.")
+            print(f"Aviso: sin datos para {[m for m in meses if m not in meses_ok]} de FY{fy}; se comparan solo {meses_ok}.")
             meses = meses_ok
-            pares_act = fy_a_meses(FY_ACTUAL, meses)
-    pares_ant = fy_a_meses(FY_ACTUAL - 1, meses)
+            pares_act = fy_a_meses(fy, meses)
+    pares_ant = fy_a_meses(fy - 1, meses)
 
     v_act = filtrar_periodo(inegi, pares_act).groupby("MARCA")["VENTAS"].sum()
     v_ant = filtrar_periodo(inegi, pares_ant).groupby("MARCA")["VENTAS"].sum()
@@ -289,8 +298,8 @@ def calcular_visual1(omc, inegi):
             "inv_a": ia, "inv_p": ip,
             "mix": {m: div(mix.get(m, 0), tot_mix) for m in MEDIOS_ORDEN},
         }
-    etiq_a = etiqueta_periodo(FY_ACTUAL, meses)
-    etiq_p = etiqueta_periodo(FY_ACTUAL - 1, meses)
+    etiq_a = etiqueta_periodo(fy, meses)
+    etiq_p = etiqueta_periodo(fy - 1, meses)
     return datos, etiq_a, etiq_p
 
 
@@ -318,42 +327,58 @@ def fmt_rank(x):
     return "" if pd.isna(x) else f"{int(x)}"
 
 
-def celda(ax, x, y, w, h, texto="", fondo=BLANCO, color=TEXTO, size=10, bold=False, ha="center", borde="#FFFFFF", lw=1.2):
+def celda(ax, x, y, w, h, texto="", fondo=BLANCO, color=TEXTO, size=10, bold=False, ha="center", borde="#FFFFFF", lw=1.2, escala=1.0):
     ax.add_patch(Rectangle((x, y), w, h, facecolor=fondo, edgecolor=borde, linewidth=lw))
     if texto != "":
         tx = x + w / 2 if ha == "center" else (x + w - 0.08 if ha == "right" else x + 0.08)
-        ax.text(tx, y + h / 2, texto, ha=ha, va="center", fontsize=size, color=color,
+        ax.text(tx, y + h / 2, texto, ha=ha, va="center", fontsize=size * escala, color=color,
                 fontweight="bold" if bold else "normal")
 
 
-def dibujar_visual1(datos, etiq_a, etiq_p, archivo_salida="visual1_nissan.png"):
-    marcas = MARCAS_V1
-    w_sec, w_lab, w_ind, w_m = 0.7, 1.6, 2.0, 1.9
-    filas = []
-    filas.append(("SALES", "header", 0.9))
-    filas.append(("SALES", "som_a", 0.6))
-    filas.append(("SALES", "som_p", 0.45))
-    filas.append(("SALES", "ventas_a", 0.35))
-    filas.append(("SALES", "ventas_p", 0.35))
-    filas.append((None, "gap", 0.35))
-    filas.append(("INVESTMENT", "rank_inv", 0.6))
-    filas.append(("INVESTMENT", "soi_a", 0.6))
-    filas.append(("INVESTMENT", "soi_p", 0.45))
-    filas.append(("INVESTMENT", "ai_a", 0.6))
-    filas.append(("INVESTMENT", "ai_p", 0.45))
-    filas.append(("INVESTMENT", "inv_a", 0.35))
-    filas.append(("INVESTMENT", "inv_p", 0.35))
-    filas.append((None, "gap", 0.35))
-    for m in MEDIOS_ORDEN:
-        filas.append(("MEDIA MIX", f"mix_{m}", 0.45))
+W_SEC, W_LAB, W_IND, W_MARCA = 0.7, 1.6, 2.0, 1.75
 
+
+def filas_visual1():
+    filas = [
+        ("SALES", "header", 0.9),
+        ("SALES", "som_a", 0.6),
+        ("SALES", "som_p", 0.45),
+        ("SALES", "ventas_a", 0.35),
+        ("SALES", "ventas_p", 0.35),
+        (None, "gap", 0.35),
+        ("INVESTMENT", "rank_inv", 0.6),
+        ("INVESTMENT", "soi_a", 0.6),
+        ("INVESTMENT", "soi_p", 0.45),
+        ("INVESTMENT", "ai_a", 0.6),
+        ("INVESTMENT", "ai_p", 0.45),
+        ("INVESTMENT", "inv_a", 0.35),
+        ("INVESTMENT", "inv_p", 0.35),
+        (None, "gap", 0.35),
+    ]
+    filas += [("MEDIA MIX", f"mix_{m}", 0.45) for m in MEDIOS_ORDEN]
+    return filas
+
+
+def tamano_visual1():
+    alto = sum(h for _, _, h in filas_visual1()) + 0.3
+    ancho = W_SEC + W_LAB + W_IND + W_MARCA * len(MARCAS_V1)
+    return ancho, alto
+
+
+def dibujar_visual1_en_ax(ax, datos, etiq_a, etiq_p, escala=1.0):
+    marcas = MARCAS_V1
+    w_sec, w_lab, w_ind, w_m = W_SEC, W_LAB, W_IND, W_MARCA
+    filas = filas_visual1()
     alto_total = sum(h for _, _, h in filas)
     ancho_total = w_sec + w_lab + w_ind + w_m * len(marcas)
-    fig, ax = plt.subplots(figsize=(ancho_total * 1.0, alto_total * 1.0))
+    ax.clear()
     ax.set_xlim(0, ancho_total)
     ax.set_ylim(0, alto_total + 0.3)
     ax.axis("off")
-    fig.patch.set_facecolor(GRIS_FONDO)
+    ax.set_facecolor(GRIS_FONDO)
+
+    def c(*args, **kw):
+        celda(*args, escala=escala, **kw)
 
     x_ind = w_sec + w_lab
     x_marca = {m: x_ind + w_ind + i * w_m for i, m in enumerate(marcas)}
@@ -377,40 +402,40 @@ def dibujar_visual1(datos, etiq_a, etiq_p, archivo_salida="visual1_nissan.png"):
         secciones[sec][1] = y
 
         if clave == "header":
-            celda(ax, w_sec, y, w_lab, h, "FYTD Sales\nRank", GRIS_FONDO, size=10, ha="right")
-            celda(ax, x_ind, y, w_ind, h, "INDUSTRY", GRIS_CLARO, size=15)
+            c(ax, w_sec, y, w_lab, h, "FYTD Sales\nRank", GRIS_FONDO, size=10, ha="right")
+            c(ax, x_ind, y, w_ind, h, "INDUSTRY", GRIS_CLARO, size=15)
             for m in marcas:
                 foco = m == MARCA_FOCO
-                celda(ax, x_marca[m], y, w_m, h, m, ROJO if foco else BLANCO,
-                      BLANCO if foco else TEXTO, size=16, bold=foco)
+                c(ax, x_marca[m], y, w_m, h, m, ROJO if foco else BLANCO,
+                  BLANCO if foco else TEXTO, size=14, bold=foco)
                 ax.text(x_marca[m] + w_m - 0.06, y + h + 0.04, fmt_rank(datos[m]["rank_ventas"]),
-                        ha="right", va="bottom", fontsize=8, color="#777777")
+                        ha="right", va="bottom", fontsize=8 * escala, color="#777777")
             continue
 
         if clave.startswith("mix_"):
             medio = clave[4:]
-            celda(ax, w_sec, y, w_lab, h, medio, GRIS, size=9, ha="right", bold=True)
-            celda(ax, x_ind, y, w_ind, h, fmt_pct(datos["INDUSTRY"]["mix"][medio], vacio_si_cero=True), BLANCO, size=13)
+            c(ax, w_sec, y, w_lab, h, medio, GRIS, size=9, ha="right", bold=True)
+            c(ax, x_ind, y, w_ind, h, fmt_pct(datos["INDUSTRY"]["mix"][medio], vacio_si_cero=True), BLANCO, size=13)
             for m in marcas:
                 foco = m == MARCA_FOCO
-                celda(ax, x_marca[m], y, w_m, h, fmt_pct(datos[m]["mix"][medio], vacio_si_cero=True),
-                      ROJO if foco else BLANCO, BLANCO if foco else TEXTO, size=13)
+                c(ax, x_marca[m], y, w_m, h, fmt_pct(datos[m]["mix"][medio], vacio_si_cero=True),
+                  ROJO if foco else BLANCO, BLANCO if foco else TEXTO, size=13)
             continue
 
         lab, grande = etiquetas_fila[clave]
         actual = clave.endswith("_a")
         principal = clave in ("som_a", "soi_a", "ai_a", "rank_inv")
-        celda(ax, w_sec, y, w_lab, h, lab, GRIS if principal else GRIS_CLARO,
-              size=12 if principal else 8, ha="right", bold=principal)
+        c(ax, w_sec, y, w_lab, h, lab, GRIS if principal else GRIS_CLARO,
+          size=12 if principal else 8, ha="right", bold=principal)
 
         if clave in ("ventas_a", "ventas_p"):
-            celda(ax, x_ind, y, w_ind, h, fmt_num(datos["INDUSTRY"][clave]), BLANCO, size=9)
+            c(ax, x_ind, y, w_ind, h, fmt_num(datos["INDUSTRY"][clave]), BLANCO, size=9)
         elif clave in ("inv_a", "inv_p"):
-            celda(ax, x_ind, y, w_ind, h, fmt_mdp(datos["INDUSTRY"][clave]), BLANCO, size=9, bold=True)
+            c(ax, x_ind, y, w_ind, h, fmt_mdp(datos["INDUSTRY"][clave]), BLANCO, size=9, bold=True)
         elif clave in ("som_p", "soi_p", "ai_p"):
             pass
         elif clave == "rank_inv":
-            celda(ax, x_ind, y, w_ind, h, grande, GRIS_FONDO, size=14, ha="right")
+            c(ax, x_ind, y, w_ind, h, grande, GRIS_FONDO, size=14, ha="right")
 
         for m in marcas:
             d = datos[m]
@@ -437,7 +462,7 @@ def dibujar_visual1(datos, etiq_a, etiq_p, archivo_salida="visual1_nissan.png"):
             size = 18 if principal else (12 if clave in ("som_p", "soi_p", "ai_p") else 9)
             if foco and principal:
                 size = 20
-            celda(ax, x_marca[m], y, w_m, h, txt, fondo, color, size=size, bold=foco)
+            c(ax, x_marca[m], y, w_m, h, txt, fondo, color, size=size, bold=foco)
 
     y_cursor = alto_total
     pos = {}
@@ -447,21 +472,28 @@ def dibujar_visual1(datos, etiq_a, etiq_p, archivo_salida="visual1_nissan.png"):
 
     ys, hs = pos["som_a"]
     yb = pos["som_p"][0]
-    celda(ax, x_ind, yb, w_ind, ys + hs - yb, "", GRIS)
-    ax.text(x_ind + w_ind - 0.1, ys + hs / 2, "SOM", ha="right", va="center", fontsize=16, color=TEXTO)
+    c(ax, x_ind, yb, w_ind, ys + hs - yb, "", GRIS)
+    ax.text(x_ind + w_ind - 0.1, ys + hs / 2, "SOM", ha="right", va="center", fontsize=16 * escala, color=TEXTO)
     for k1, k2, t in (("soi_a", "soi_p", "SOI"), ("ai_a", "ai_p", "AI")):
         ya, ha_ = pos[k1]
         yb = pos[k2][0]
-        celda(ax, x_ind, yb, w_ind, ya + ha_ - yb, "", GRIS)
-        ax.text(x_ind + w_ind - 0.1, ya + ha_ / 2, t, ha="right", va="center", fontsize=16, color=TEXTO)
+        c(ax, x_ind, yb, w_ind, ya + ha_ - yb, "", GRIS)
+        ax.text(x_ind + w_ind - 0.1, ya + ha_ / 2, t, ha="right", va="center", fontsize=16 * escala, color=TEXTO)
 
     for sec, (ytop, ybot) in secciones.items():
         if sec is None:
             continue
         ax.add_patch(Rectangle((0.05, ybot), w_sec - 0.15, ytop - ybot, facecolor=GRIS_OSCURO, edgecolor="none"))
         ax.text(w_sec / 2 - 0.05, (ytop + ybot) / 2, sec, rotation=90, ha="center", va="center",
-                fontsize=15, color="#555555")
+                fontsize=15 * escala, color="#555555")
 
+
+
+def dibujar_visual1(datos, etiq_a, etiq_p, archivo_salida="visual1_nissan.png"):
+    ancho, alto = tamano_visual1()
+    fig, ax = plt.subplots(figsize=(ancho, alto))
+    fig.patch.set_facecolor(GRIS_FONDO)
+    dibujar_visual1_en_ax(ax, datos, etiq_a, etiq_p)
     plt.tight_layout()
     fig.savefig(archivo_salida, dpi=200, bbox_inches="tight", facecolor=fig.get_facecolor())
     print(f"Visual 1 guardado en: {archivo_salida}")
@@ -555,6 +587,98 @@ def dibujar_visual2(filas, anios, etiquetas, totales, archivo_salida="visual2_so
     return fig
 
 
+def fys_disponibles(omc, inegi):
+    fy_inegi = set(np.where(inegi["MES"] >= 4, inegi["ANIO"] - 2000, inegi["ANIO"] - 2001))
+    fy_omc = set(omc["FY"])
+    fys = sorted(f for f in fy_inegi | fy_omc if (f - 1) in (fy_inegi | fy_omc))
+    return fys or sorted(fy_inegi | fy_omc)
+
+
+def etiquetas_meses(fy):
+    return [f"{m} {a}" for m, (a, _) in zip(MESES_FY, fy_a_meses(fy, MESES_FY))]
+
+
+def visual1_interactivo(omc, inegi):
+    fys = fys_disponibles(omc, inegi)
+    fy_ini = FY_ACTUAL if FY_ACTUAL in fys else fys[-1]
+    estado = {"fy": fy_ini, "datos": None, "etiq": None}
+
+    ancho, alto = tamano_visual1()
+    ancho_panel = 3.0
+    fig = plt.figure(figsize=((ancho + ancho_panel) * ESCALA_V1, alto * ESCALA_V1))
+    fig.patch.set_facecolor(GRIS_FONDO)
+    frac = ancho / (ancho + ancho_panel)
+    ax = fig.add_axes([0.0, 0.0, frac, 1.0])
+    x_panel = frac + 0.01
+    w_panel = 1 - x_panel - 0.01
+
+    fig.text(x_panel, 0.97, "Fiscal Year", fontsize=11, fontweight="bold", va="top")
+    ax_fy = fig.add_axes([x_panel, 0.80, w_panel, 0.13], facecolor=BLANCO)
+    radio = RadioButtons(ax_fy, [f"FY{f}" for f in fys], active=fys.index(fy_ini))
+
+    fig.text(x_panel, 0.775, "Meses", fontsize=11, fontweight="bold", va="top")
+    ax_meses = fig.add_axes([x_panel, 0.30, w_panel, 0.44], facecolor=BLANCO)
+    checks = CheckButtons(ax_meses, etiquetas_meses(fy_ini), [m in MESES_SELECCIONADOS for m in MESES_FY])
+
+    ax_b1 = fig.add_axes([x_panel, 0.23, w_panel / 2 - 0.005, 0.05])
+    ax_b2 = fig.add_axes([x_panel + w_panel / 2 + 0.005, 0.23, w_panel / 2 - 0.005, 0.05])
+    ax_b3 = fig.add_axes([x_panel, 0.16, w_panel / 2 - 0.005, 0.05])
+    ax_b4 = fig.add_axes([x_panel + w_panel / 2 + 0.005, 0.16, w_panel / 2 - 0.005, 0.05])
+    ax_b5 = fig.add_axes([x_panel, 0.09, w_panel, 0.05])
+    ax_b6 = fig.add_axes([x_panel, 0.02, w_panel, 0.05])
+    b_h1 = Button(ax_b1, "H1")
+    b_h2 = Button(ax_b2, "H2")
+    b_todo = Button(ax_b3, "Todo")
+    b_nada = Button(ax_b4, "Ninguno")
+    b_aplicar = Button(ax_b5, "Aplicar", color=ROJO_CLARO, hovercolor=ROJO)
+    b_guardar = Button(ax_b6, "Guardar PNG")
+
+    def meses_marcados():
+        return [m for m, v in zip(MESES_FY, checks.get_status()) if v]
+
+    def redibujar(_=None):
+        meses = meses_marcados()
+        if not meses:
+            print("Selecciona al menos un mes.")
+            return
+        datos, etiq_a, etiq_p = calcular_visual1(omc, inegi, estado["fy"], meses)
+        estado["datos"], estado["etiq"] = datos, (etiq_a, etiq_p)
+        dibujar_visual1_en_ax(ax, datos, etiq_a, etiq_p, escala=ESCALA_V1)
+        fig.canvas.draw_idle()
+
+    def marcar(seleccion):
+        for i, m in enumerate(MESES_FY):
+            if checks.get_status()[i] != (m in seleccion):
+                checks.set_active(i)
+        redibujar()
+
+    def cambiar_fy(etiqueta):
+        estado["fy"] = int(etiqueta.replace("FY", ""))
+        for txt, nueva in zip(checks.labels, etiquetas_meses(estado["fy"])):
+            txt.set_text(nueva)
+        redibujar()
+
+    def guardar(_):
+        if estado["datos"] is None:
+            return
+        etiq_a, etiq_p = estado["etiq"]
+        nombre = os.path.join(CARPETA, f"visual1_nissan_{etiq_a.replace(' ', '_').replace('+', '_')}.png")
+        f = dibujar_visual1(estado["datos"], etiq_a, etiq_p, nombre)
+        plt.close(f)
+
+    radio.on_clicked(cambiar_fy)
+    b_h1.on_clicked(lambda _: marcar(MESES_FY[:6]))
+    b_h2.on_clicked(lambda _: marcar(MESES_FY[6:]))
+    b_todo.on_clicked(lambda _: marcar(MESES_FY))
+    b_nada.on_clicked(lambda _: marcar([]))
+    b_aplicar.on_clicked(redibujar)
+    b_guardar.on_clicked(guardar)
+
+    fig._controles = (radio, checks, b_h1, b_h2, b_todo, b_nada, b_aplicar, b_guardar)
+    redibujar()
+    return fig
+
+
 def main():
     omc = cargar_omc()
     inegi = cargar_inegi()
@@ -566,8 +690,11 @@ def main():
     if faltan_omc:
         print(f"Aviso: marcas sin inversion OMC (revisa ALIAS_MARCAS): {faltan_omc}")
 
-    datos, etiq_a, etiq_p = calcular_visual1(omc, inegi)
-    dibujar_visual1(datos, etiq_a, etiq_p, os.path.join(CARPETA, "visual1_nissan.png"))
+    if MODO_INTERACTIVO:
+        visual1_interactivo(omc, inegi)
+    else:
+        datos, etiq_a, etiq_p = calcular_visual1(omc, inegi, FY_ACTUAL, MESES_SELECCIONADOS)
+        dibujar_visual1(datos, etiq_a, etiq_p, os.path.join(CARPETA, "visual1_nissan.png"))
 
     filas, anios, etiquetas, totales = calcular_visual2(omc)
     dibujar_visual2(filas, anios, etiquetas, totales, os.path.join(CARPETA, "visual2_soi.png"))
