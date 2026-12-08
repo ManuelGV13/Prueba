@@ -9,7 +9,10 @@ from matplotlib.patches import Rectangle
 from matplotlib.widgets import Button, CheckButtons, RadioButtons
 
 
-CARPETA = os.path.dirname(os.path.abspath(__file__))
+try:
+    CARPETA = os.path.dirname(os.path.abspath(__file__))
+except NameError:
+    CARPETA = os.getcwd()
 ARCHIVO_OMC = os.path.join(CARPETA, "BASE OMC NissanActC.xlsx")
 ARCHIVO_INEGI = os.path.join(CARPETA, "InegiNov26.xlsx")
 HOJA_OMC = 0
