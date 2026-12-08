@@ -30,20 +30,12 @@ TOP_N_V2 = 30
 # Si la inversion en la base viene en pesos deja 1; si viene en miles pon 1000
 FACTOR_INVERSION = 1
 
-# Nombres de columnas en la base OMC. Si alguno es None se intenta detectar solo.
-COL_OMC_MARCA = None
-COL_OMC_MEDIO = None
-COL_OMC_INVERSION = None
-COL_OMC_MES = None
-COL_OMC_ANIO = None
-
-CANDIDATOS_OMC = {
-    "marca": ["MARCA", "MARCAS", "BRAND", "ANUNCIANTE_MARCA", "SUBMARCA"],
-    "medio": ["MEDIO", "MEDIOS", "MEDIA", "TIPO_MEDIO", "TIPO DE MEDIO", "CANAL"],
-    "inversion": ["INVERSION", "INVERSION_OMC", "INVERSION ($)", "INV", "INVESTMENT", "MONTO", "GASTO", "SPEND"],
-    "mes": ["MES", "MONTH", "MONTH_OMC", "MES_OMC", "PERIODO", "FECHA", "DATE"],
-    "anio": ["ANIO", "ANO", "YEAR", "CY", "CY_OMC", "ANIO_OMC", "YEAR_OMC"],
-}
+COL_OMC_ANIO = "YEAR"
+COL_OMC_MES = "Mes"
+COL_OMC_MEDIO = "Medio"
+COL_OMC_MARCA = "Anunciante"
+COL_OMC_INVERSION = "Inversion Final"
+ANUNCIANTES_EXCLUIDOS = ["ND", "NULL", "EXCLUIR", ""]
 
 COL_INEGI_MARCA = "MARCAS"
 COL_INEGI_VENTAS = "VENTAS_INEGI"
@@ -72,16 +64,18 @@ ALIAS_MARCAS = {
 
 MEDIOS_ORDEN = ["DIGITAL", "PRESS", "RADIO", "MAGAZINE", "OPEN TV", "PAID TV", "REGIONAL TV", "OOH"]
 
-REGLAS_MEDIOS = [
-    ("REGIONAL TV", ["TV REGIONAL", "TV LOCAL", "TELEVISION LOCAL", "TELEVISION REGIONAL", "REGIONAL TV", "LOCAL TV", "TV ESTATAL"]),
-    ("PAID TV", ["TV PAGA", "TV DE PAGA", "TELEVISION DE PAGA", "TV RESTRINGIDA", "CABLE", "PAID TV", "PAY TV"]),
-    ("OPEN TV", ["TV ABIERTA", "TELEVISION ABIERTA", "TV NACIONAL", "OPEN TV", "TV AIRE", "TELEVISION"]),
-    ("MAGAZINE", ["REVISTA", "MAGAZINE"]),
-    ("PRESS", ["PRENSA", "PERIODICO", "DIARIO", "PRESS", "NEWSPAPER"]),
-    ("RADIO", ["RADIO"]),
-    ("OOH", ["EXTERIOR", "OOH", "OUT OF HOME", "ESPECTACULAR", "PARABUS", "CINE", "AEROPUERTO", "MUPI"]),
-    ("DIGITAL", ["DIGITAL", "INTERNET", "ONLINE", "WEB", "SOCIAL", "SEARCH", "YOUTUBE", "META", "PROGRAMATIC", "VIDEO ONLINE"]),
-]
+MAPA_MEDIOS = {
+    "ON": "DIGITAL",
+    "OOH": "OOH",
+    "PERIODICOS": "PRESS",
+    "RADIO - AM": "RADIO",
+    "RADIO - FM": "RADIO",
+    "REVISTA": "MAGAZINE",
+    "TELEVISION ABIERTA LOCAL": "REGIONAL TV",
+    "TELEVISION ABIERTA NACIONAL": "OPEN TV",
+    "TELEVISION DE PAGA": "PAID TV",
+}
+MEDIOS_EXCLUIDOS = ["VENTAS"]
 
 MESES_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 MESES_FY = ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"]
@@ -145,28 +139,17 @@ def mes_a_numero(x):
 
 def mapear_medio(x):
     t = normalizar_texto(x)
-    for destino, claves in REGLAS_MEDIOS:
-        if any(c in t for c in claves):
-            return destino
-    return "OTROS"
+    if t in MEDIOS_EXCLUIDOS:
+        return None
+    return MAPA_MEDIOS.get(t, "OTROS")
 
 
-def detectar_columna(df, forzada, candidatos, nombre):
-    if forzada is not None:
-        if forzada not in df.columns:
-            raise KeyError(f"La columna '{forzada}' ({nombre}) no existe. Columnas: {list(df.columns)}")
-        return forzada
-    normalizadas = {normalizar_texto(c).replace(" ", "_"): c for c in df.columns}
-    for cand in candidatos:
-        clave = normalizar_texto(cand).replace(" ", "_")
-        if clave in normalizadas:
-            return normalizadas[clave]
-    for cand in candidatos:
-        clave = normalizar_texto(cand).replace(" ", "_")
-        for k, original in normalizadas.items():
-            if k.startswith(clave):
-                return original
-    return None
+def buscar_columna(df, nombre):
+    objetivo = normalizar_texto(nombre)
+    for c in df.columns:
+        if normalizar_texto(c) == objetivo:
+            return c
+    raise KeyError(f"No encontre la columna '{nombre}' en la base OMC. Columnas: {list(df.columns)}")
 
 
 def fy_a_meses(fy, meses):
@@ -207,38 +190,29 @@ def etiqueta_periodo(fy, meses):
 
 def cargar_omc():
     df = pd.read_excel(ARCHIVO_OMC, sheet_name=HOJA_OMC)
-    df.columns = [str(c).strip() for c in df.columns]
-    c_marca = detectar_columna(df, COL_OMC_MARCA, CANDIDATOS_OMC["marca"], "marca")
-    c_medio = detectar_columna(df, COL_OMC_MEDIO, CANDIDATOS_OMC["medio"], "medio")
-    c_inv = detectar_columna(df, COL_OMC_INVERSION, CANDIDATOS_OMC["inversion"], "inversion")
-    c_mes = detectar_columna(df, COL_OMC_MES, CANDIDATOS_OMC["mes"], "mes")
-    c_anio = detectar_columna(df, COL_OMC_ANIO, CANDIDATOS_OMC["anio"], "anio")
-    faltan = [n for n, c in [("marca", c_marca), ("medio", c_medio), ("inversion", c_inv), ("mes", c_mes)] if c is None]
-    if faltan:
-        raise KeyError(
-            f"No pude detectar las columnas {faltan} en la base OMC. "
-            f"Columnas disponibles: {list(df.columns)}. Asignalas en COL_OMC_*."
-        )
+    c_anio = buscar_columna(df, COL_OMC_ANIO)
+    c_mes = buscar_columna(df, COL_OMC_MES)
+    c_medio = buscar_columna(df, COL_OMC_MEDIO)
+    c_marca = buscar_columna(df, COL_OMC_MARCA)
+    c_inv = buscar_columna(df, COL_OMC_INVERSION)
+
     out = pd.DataFrame({
         "MARCA": df[c_marca].map(normalizar_marca),
         "MEDIO": df[c_medio].map(mapear_medio),
         "INVERSION": pd.to_numeric(df[c_inv], errors="coerce").fillna(0) * FACTOR_INVERSION,
+        "MES": df[c_mes].map(mes_a_numero),
+        "ANIO": pd.to_numeric(df[c_anio], errors="coerce"),
     })
-    if c_anio is not None:
-        out["MES"] = df[c_mes].map(mes_a_numero)
-        out["ANIO"] = pd.to_numeric(df[c_anio], errors="coerce")
-    else:
-        fechas = pd.to_datetime(df[c_mes], errors="coerce")
-        out["MES"] = fechas.dt.month
-        out["ANIO"] = fechas.dt.year
+    otros = df.loc[out["MEDIO"] == "OTROS", c_medio].unique()
+    if len(otros):
+        print(f"Aviso: medios sin mapear (cuentan en la inversion pero no en el media mix): {list(otros)}")
+
+    out = out[out["MEDIO"].notna()]
+    out = out[~out["MARCA"].isin(ANUNCIANTES_EXCLUIDOS)]
     out = out.dropna(subset=["MES", "ANIO"])
     out["MES"] = out["MES"].astype(int)
     out["ANIO"] = out["ANIO"].astype(int)
     out["FY"] = np.where(out["MES"] >= 4, out["ANIO"] - 2000, out["ANIO"] - 2001)
-    print(f"OMC -> marca='{c_marca}', medio='{c_medio}', inversion='{c_inv}', mes='{c_mes}', anio='{c_anio}'")
-    otros = df.loc[out.index][out["MEDIO"] == "OTROS"][c_medio].unique()
-    if len(otros):
-        print(f"Aviso: medios sin mapear (se excluyen del media mix): {list(otros)}")
     return out
 
 
