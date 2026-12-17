@@ -13,7 +13,7 @@ try:
     CARPETA = os.path.dirname(os.path.abspath(__file__))
 except NameError:
     CARPETA = os.getcwd()
-ARCHIVO_OMC = os.path.join(CARPETA, "BASE OMC NissanActC.xlsx")
+ARCHIVO_OMC = os.path.join(CARPETA, "BASE OMC NissanT1T2Fac.xlsx")
 ARCHIVO_INEGI = os.path.join(CARPETA, "InegiNov26.xlsx")
 HOJA_OMC = 0
 HOJA_INEGI = 0
@@ -53,6 +53,7 @@ COL_INEGI_ANIO = "CY_INEGI"
 MARCAS_CHINAS = [
     "BYD", "BESTUNE", "GEELY", "JAC", "MG MOTOR", "JETOUR", "JIM", "JMC", "HAVAL",
     "CHIREY", "JAECOO", "ORA", "POER", "HONGQI", "OMODA", "SOUEAST", "TANK", "WULING",
+    "GAC MOTOR", "CHANGAN", "DONGFENG", "FOTON", "ZEEKR", "BAIC", "DFSK", "LEAPMOTOR", "LYNKCO"
 ]
 
 ALIAS_MARCAS = {
@@ -339,11 +340,13 @@ def celda(ax, x, y, w, h, texto="", fondo=BLANCO, color=TEXTO, size=10, bold=Fal
 
 
 W_SEC, W_LAB, W_IND, W_MARCA = 0.7, 1.6, 2.0, 1.75
+FILAS_RANK = ("rank_ventas", "rank_inv")
 
 
 def filas_visual1():
     filas = [
         ("SALES", "header", 0.9),
+        ("SALES", "rank_ventas", 0.6),
         ("SALES", "som_a", 0.6),
         ("SALES", "som_p", 0.45),
         ("SALES", "ventas_a", 0.35),
@@ -391,6 +394,7 @@ def dibujar_visual1_en_ax(ax, datos, etiq_a, etiq_p, escala=1.0):
     etiquetas_fila = {
         "som_a": (etiq_a, "SOM"), "som_p": (etiq_p, None),
         "ventas_a": (etiq_a, None), "ventas_p": (etiq_p, None),
+        "rank_ventas": ("", "Rank by Sales"),
         "rank_inv": ("", "Rank by Inv."),
         "soi_a": (etiq_a, "SOI"), "soi_p": (etiq_p, None),
         "ai_a": (etiq_a, "AI"), "ai_p": (etiq_p, None),
@@ -405,14 +409,12 @@ def dibujar_visual1_en_ax(ax, datos, etiq_a, etiq_p, escala=1.0):
         secciones[sec][1] = y
 
         if clave == "header":
-            c(ax, w_sec, y, w_lab, h, "FYTD Sales\nRank", GRIS_FONDO, size=10, ha="right")
+            c(ax, w_sec, y, w_lab, h, "", GRIS_FONDO)
             c(ax, x_ind, y, w_ind, h, "INDUSTRY", GRIS_CLARO, size=15)
             for m in marcas:
                 foco = m == MARCA_FOCO
                 c(ax, x_marca[m], y, w_m, h, m, ROJO if foco else BLANCO,
                   BLANCO if foco else TEXTO, size=14, bold=foco)
-                ax.text(x_marca[m] + w_m - 0.06, y + h + 0.04, fmt_rank(datos[m]["rank_ventas"]),
-                        ha="right", va="bottom", fontsize=8 * escala, color="#777777")
             continue
 
         if clave.startswith("mix_"):
@@ -427,7 +429,7 @@ def dibujar_visual1_en_ax(ax, datos, etiq_a, etiq_p, escala=1.0):
 
         lab, grande = etiquetas_fila[clave]
         actual = clave.endswith("_a")
-        principal = clave in ("som_a", "soi_a", "ai_a", "rank_inv")
+        principal = clave in ("som_a", "soi_a", "ai_a") + FILAS_RANK
         c(ax, w_sec, y, w_lab, h, lab, GRIS if principal else GRIS_CLARO,
           size=12 if principal else 8, ha="right", bold=principal)
 
@@ -437,7 +439,7 @@ def dibujar_visual1_en_ax(ax, datos, etiq_a, etiq_p, escala=1.0):
             c(ax, x_ind, y, w_ind, h, fmt_mdp(datos["INDUSTRY"][clave]), BLANCO, size=9, bold=True)
         elif clave in ("som_p", "soi_p", "ai_p"):
             pass
-        elif clave == "rank_inv":
+        elif clave in FILAS_RANK:
             c(ax, x_ind, y, w_ind, h, grande, GRIS_FONDO, size=14, ha="right")
 
         for m in marcas:
@@ -455,11 +457,11 @@ def dibujar_visual1_en_ax(ax, datos, etiq_a, etiq_p, escala=1.0):
                 txt = fmt_rank(d[clave])
 
             if foco:
-                fondo = ROJO_OSCURO if (principal and clave != "rank_inv") or clave in ("ventas_a", "inv_a") else ROJO_CLARO
+                fondo = ROJO_OSCURO if (principal and clave not in FILAS_RANK) or clave in ("ventas_a", "inv_a") else ROJO_CLARO
                 color = BLANCO
             else:
-                fondo = GRIS if principal and clave != "rank_inv" else (GRIS_CLARO if not actual else BLANCO)
-                if clave == "rank_inv":
+                fondo = GRIS if principal and clave not in FILAS_RANK else (GRIS_CLARO if not actual else BLANCO)
+                if clave in FILAS_RANK:
                     fondo = BLANCO
                 color = TEXTO
             size = 18 if principal else (12 if clave in ("som_p", "soi_p", "ai_p") else 9)
